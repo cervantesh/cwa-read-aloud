@@ -1,0 +1,5 @@
+upstream/
+test-books/
+dev/index.html
+*.log
+.claude/

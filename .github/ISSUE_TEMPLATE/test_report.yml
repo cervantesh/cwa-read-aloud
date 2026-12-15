@@ -1,0 +1,26 @@
+name: Test report
+description: Tell us how it works on your system (very welcome!)
+labels: [test-report]
+body:
+  - type: input
+    id: env
+    attributes:
+      label: OS and browser
+      placeholder: "macOS 15, Safari 18"
+    validations:
+      required: true
+  - type: input
+    id: cwa
+    attributes:
+      label: CWA version
+  - type: input
+    id: voices
+    attributes:
+      label: Voices you tried
+  - type: textarea
+    id: result
+    attributes:
+      label: What worked and what did not?
+      description: Reading, sentence/word highlight, page turning, start from bookmark / click, settings.
+    validations:
+      required: true

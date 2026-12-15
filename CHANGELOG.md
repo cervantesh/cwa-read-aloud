@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0 – 2026-12-15
+
+First public version.
+
+- Read aloud with the browser's voices, sentence and word highlight, page and
+  chapter following.
+- Start at the current page, at the selection, at a clicked point or at a bookmark.
+- Settings section in the reader's ⚙ dialog.
+- Install helper `install/patch-read-html.sh` and `install/check-upstream.sh`.
+- Tested only on Windows 11 (Windows and Edge voices) with CWA v4.0.8.

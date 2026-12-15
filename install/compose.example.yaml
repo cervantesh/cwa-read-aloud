@@ -1,0 +1,8 @@
+# Add these two lines under services.<your CWA service>.volumes in your
+# docker-compose file, then run `docker compose up -d`.
+# To undo: remove them and run `docker compose up -d` again.
+services:
+  calibre-web-automated:
+    volumes:
+      - ./reader-ext/read.html:/app/calibre-web-automated/cps/templates/read.html:ro
+      - ./reader-ext/tts.js:/app/calibre-web-automated/cps/static/js/reading/tts.js:ro
