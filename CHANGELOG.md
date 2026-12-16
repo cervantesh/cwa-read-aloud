@@ -15,3 +15,7 @@ First public version.
 
 - The interface now follows the browser's main language: English unless it is
   Spanish. `localStorage` key `cwa.tts.lang` (`en`/`es`) forces one.
+- iOS Safari: speech is unlocked on the first tap and the first sentence is
+  spoken inside the tap, so playback can start (untested on a real iPhone).
+- Phones and narrow windows: the bar docks full-width at the bottom with bigger
+  touch targets and 16px controls.
