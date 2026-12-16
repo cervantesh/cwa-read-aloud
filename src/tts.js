@@ -453,8 +453,23 @@
         return list.length;
     }
 
+    // iOS Safari only lets a page speak when speak() runs inside a tap. Speaking
+    // a silent utterance during the first tap unlocks it for later, async calls
+    // (bookmark jumps, page turns, the next sentence).
+    var unlocked = false;
+    function unlockSpeech() {
+        if (unlocked) { return; }
+        unlocked = true;
+        try {
+            var u = new SpeechSynthesisUtterance(" ");
+            u.volume = 0;
+            synth.speak(u);
+        } catch (e) { /* ignore */ }
+    }
+
     function speakCurrent() {
         var gen = ++state.gen;
+        var busy = synth.speaking || synth.pending;
         synth.cancel();
         if (state.idx >= state.sentences.length) {
             nextSection(gen);
@@ -495,7 +510,13 @@
             state.idx++;
             setTimeout(function () { if (gen === state.gen && state.playing) { speakCurrent(); } }, 200);
         };
-        // Chromium sometimes drops a speak() right after cancel().
+        // Chromium sometimes drops a speak() right after cancel(), so wait a
+        // little when something was playing; otherwise speak at once, which
+        // keeps the call inside the user's tap (needed by iOS Safari).
+        if (!busy) {
+            synth.speak(u);
+            return;
+        }
         setTimeout(function () {
             if (gen === state.gen && state.playing) { synth.speak(u); }
         }, 60);
@@ -754,7 +775,20 @@
             "#tts-settings .tts-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0}" +
             "#tts-settings select{max-width:100%}" +
             "#tts-settings input[type=range]{width:160px}" +
-            "#tts-voice-hint{font-size:12px;opacity:.8}#tts-voice-hint:empty{display:none}";
+            "#tts-voice-hint{font-size:12px;opacity:.8}#tts-voice-hint:empty{display:none}" +
+            // Phones and narrow windows: full-width bar docked at the bottom,
+            // bigger touch targets, 16px controls (iOS zooms smaller inputs).
+            "@media (max-width:640px){" +
+            "#tts-bar{left:0;right:0;bottom:0;transform:none;max-width:none;border-radius:12px 12px 0 0;gap:6px;" +
+            "padding:8px 8px calc(8px + env(safe-area-inset-bottom));font-size:16px}" +
+            "#tts-bar button,#tts-bar select{min-height:40px;font-size:16px}" +
+            "#tts-bar button{min-width:44px}" +
+            "#tts-bar .tts-pick-txt,#tts-bar .tts-word-txt{display:none}" +
+            "#tts-bar select{flex:1 1 40%;max-width:none;min-width:0}" +
+            "#tts-bar label.tts-rate{flex:1 1 60%}" +
+            "#tts-bar label.tts-rate input[type=range]{flex:1;width:auto}" +
+            "#tts-settings select{font-size:16px}" +
+            "}";
         document.head.appendChild(el("style", { id: "tts-css", text: css }));
     }
 
@@ -779,17 +813,20 @@
             button("tts-play", "▶", t("Leer / pausar (desde la selección si hay texto seleccionado)", "Play / pause")),
             button("tts-next", "⏭", t("Frase siguiente", "Next sentence")),
             button("tts-stop", "■", t("Parar", "Stop")),
-            button("tts-pick", "👆 " + t("Desde aquí", "From here"), t("Señala con un clic dónde empezar", "Click where to start")),
+            el("button", { type: "button", id: "tts-pick", title: t("Señala con un clic dónde empezar", "Click where to start"), "aria-label": t("Desde aquí", "From here") },
+                [el("span", { text: "👆" }), el("span", { "class": "tts-pick-txt", text: " " + t("Desde aquí", "From here") })]),
             el("select", { id: "tts-from", title: t("Empezar en la página, en un punto o en un marcador", "Start at page, point or bookmark") }),
             el("select", { id: "tts-voice", "class": "tts-voice-sel", title: t("Voz", "Voice") }),
-            el("label", { title: t("Velocidad", "Speed") }, [el("span", { text: "🐢" }), rateInput(), el("span", { "class": "tts-rate-val" })]),
-            el("label", { title: t("Resaltar también la palabra", "Also highlight the word") }, [wordInput(), el("span", { text: t("palabra", "word") })]),
+            el("label", { "class": "tts-rate", title: t("Velocidad", "Speed") }, [el("span", { text: "🐢" }), rateInput(), el("span", { "class": "tts-rate-val" })]),
+            el("label", { title: t("Resaltar también la palabra", "Also highlight the word") }, [wordInput(), el("span", { "class": "tts-word-txt", text: t("palabra", "word") })]),
             button("tts-close", "✕", t("Cerrar", "Close")),
             el("div", { id: "tts-status", "aria-live": "polite" })
         ]);
         document.body.appendChild(bar);
         buildSettings();
 
+        bar.addEventListener("click", unlockSpeech, true);
+        bar.addEventListener("change", unlockSpeech, true);
         document.getElementById("tts-play").addEventListener("click", function () { if (state.playing) { pause(); } else { play(); } });
         document.getElementById("tts-stop").addEventListener("click", stop);
         document.getElementById("tts-prev").addEventListener("click", function () { skip(-1); });
