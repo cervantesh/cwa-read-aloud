@@ -29,7 +29,8 @@ read, and turns the pages for you.
 - Controls: previous/next sentence, play/pause, stop, voice, speed (0.5×–2.5×).
 - Settings live in the reader's own ⚙ Settings dialog ("🔊 Read aloud"):
   voice, speed, word highlight, highlight colors, open the bar automatically.
-- Interface in Spanish or English, depending on the browser language.
+- Interface in English, or in Spanish when the browser's main language is Spanish
+  (force one with `localStorage.setItem("cwa.tts.lang", "en")` or `"es"`).
 
 ## How it works
 

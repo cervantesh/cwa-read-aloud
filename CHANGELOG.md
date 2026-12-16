@@ -10,3 +10,8 @@ First public version.
 - Settings section in the reader's ⚙ dialog.
 - Install helper `install/patch-read-html.sh` and `install/check-upstream.sh`.
 - Tested only on Windows 11 (Windows and Edge voices) with CWA v4.0.8.
+
+## Unreleased
+
+- The interface now follows the browser's main language: English unless it is
+  Spanish. `localStorage` key `cwa.tts.lang` (`en`/`es`) forces one.

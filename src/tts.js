@@ -46,10 +46,15 @@
 
     // ------------------------------------------------------------------ utils
 
-    // Interfaz en español salvo que el navegador no tenga el español entre sus idiomas.
-    var UI_ES = (navigator.languages || [navigator.language || "es"]).some(function (l) {
+    // Interface language: the browser's main language (Spanish if it starts
+    // with "es", English otherwise). localStorage "cwa.tts.lang" = "es" | "en"
+    // overrides it.
+    var UI_ES = (function () {
+        var forced = "";
+        try { forced = localStorage.getItem("cwa.tts.lang") || ""; } catch (e) { /* private mode */ }
+        var l = forced || navigator.language || (navigator.languages || [])[0] || "en";
         return String(l).toLowerCase().indexOf("es") === 0;
-    }) || !/^en/i.test(navigator.language || "");
+    })();
     function t(es, en) {
         return UI_ES || !en ? es : en;
     }
