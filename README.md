@@ -29,6 +29,9 @@ read, and turns the pages for you.
 - Controls: previous/next sentence, play/pause, stop, voice, speed (0.5×–2.5×).
 - Settings live in the reader's own ⚙ Settings dialog ("🔊 Read aloud"):
   voice, speed, word highlight, highlight colors, open the bar automatically.
+- Optional **voice gateway** for more engines: [Piper](https://github.com/OHF-Voice/piper1-gpl)
+  (local, free, offline) and [ElevenLabs](https://elevenlabs.io) (cloud, API key
+  kept on the server). See [server/README.md](server/README.md).
 - Interface in English, or in Spanish when the browser's main language is Spanish
   (force one with `localStorage.setItem("cwa.tts.lang", "en")` or `"es"`).
 
@@ -85,6 +88,12 @@ Settings › Time & language › Speech › *Manage voices* › Add voices. Micr
 Edge also offers its "Natural" online voices without installing anything.
 Voices installed for Windows Narrator's "natural voices" feature are not exposed
 to browsers.
+
+### More voices: the optional voice gateway
+
+[`server/`](server/README.md) has a small Python service that adds Piper (local
+neural voices, free and offline) and ElevenLabs (cloud). Install it on any
+machine, then set its address in ⚙ Settings › Read aloud › Voice server.
 
 ## Develop and test locally (without CWA)
 
