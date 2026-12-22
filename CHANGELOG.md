@@ -13,6 +13,12 @@ First public version.
 
 ## Unreleased
 
+- Optional voice gateway (`server/`) with Piper (local) and ElevenLabs (cloud)
+  engines, audio cache and CORS/token protection. The reader lists its voices
+  next to the browser's, plays them with word highlighting and prefetches the
+  next sentence. Set it in ⚙ › Read aloud › Voice server. Piper tested on a
+  Debian 13 machine; ElevenLabs tested only against a mocked API.
+
 - The interface now follows the browser's main language: English unless it is
   Spanish. `localStorage` key `cwa.tts.lang` (`en`/`es`) forces one.
 - iOS Safari: speech is unlocked on the first tap and the first sentence is

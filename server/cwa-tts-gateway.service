@@ -1,0 +1,17 @@
+# systemd user unit. Install:
+#   cp cwa-tts-gateway.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now cwa-tts-gateway
+# Settings live in ~/cwa-tts-gateway/gateway.env (see gateway.py for the variables).
+[Unit]
+Description=CWA Read Aloud voice gateway
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/cwa-tts-gateway
+EnvironmentFile=%h/cwa-tts-gateway/gateway.env
+ExecStart=%h/cwa-tts-gateway/.venv/bin/python -W ignore::DeprecationWarning gateway.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

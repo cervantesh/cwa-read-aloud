@@ -26,5 +26,7 @@ jobs:
           sh install/patch-read-html.sh upstream/templates/read.html > /tmp/read.html
           grep -c "js/reading/tts.js" /tmp/read.html | grep -qx 1
           sh install/patch-read-html.sh /tmp/read.html | cmp - /tmp/read.html
+      - name: Voice gateway tests
+        run: cd server && python3 -m unittest -v test_gateway
       - name: Local test page builds
         run: python3 dev/build_harness.py ci.epub

@@ -41,7 +41,9 @@
         idx: 0,
         navigating: 0,     // >0 while the extension itself moves the page
         voices: [],
-        wordFollow: true
+        wordFollow: true,
+        serverVoices: [],
+        serverError: ""
     };
 
     // ------------------------------------------------------------------ utils
@@ -95,6 +97,12 @@
 
     function voiceScore(v, prefix) {
         var s = 0;
+        if (v.server) {
+            // Local server voices rank just under Edge's Natural voices; paid
+            // multilingual ones never become the default on their own.
+            if (v.multi) { return 40; }
+            return (langPrefix(v.lang) === prefix ? 100 : 0) + (v.local ? 10 : 0);
+        }
         if (langPrefix(v.lang) === prefix) { s += 100; }
         if (/natural/i.test(v.name)) { s += 20; }
         if (/online/i.test(v.name)) { s += 5; }
@@ -104,7 +112,13 @@
 
     function refreshVoices() {
         var prefix = langPrefix(bookLang());
-        state.voices = synth.getVoices().slice().sort(function (a, b) {
+        var all = synth.getVoices().map(function (b) {
+            return { uri: b.voiceURI, name: b.name, lang: b.lang, localService: b.localService, browser: b };
+        }).concat((state.serverVoices || []).map(function (sv) {
+            return { uri: "srv:" + sv.id, name: sv.name, lang: sv.lang === "multi" ? "" : sv.lang, multi: sv.lang === "multi",
+                engine: sv.engine, local: !!sv.local, server: sv };
+        }));
+        state.voices = all.sort(function (a, b) {
             return voiceScore(b, prefix) - voiceScore(a, prefix) || a.name.localeCompare(b.name);
         });
         var pick = currentVoice();
@@ -113,17 +127,23 @@
             var groupSame = el("optgroup", { label: t("Idioma del libro", "Book language") });
             var groupOther = el("optgroup", { label: t("Otras voces", "Other voices") });
             state.voices.forEach(function (v) {
-                var kind = v.localService ? "Windows" : (/natural|online/i.test(v.name) ? "Edge" : t("en línea", "online"));
-                var o = el("option", { value: v.voiceURI, text: v.name.replace(/^Microsoft /, "").replace(/ Online \(Natural\)/, " (Natural)") + " · " + v.lang + " · " + kind });
-                (langPrefix(v.lang) === prefix ? groupSame : groupOther).appendChild(o);
+                var kind;
+                if (v.server) {
+                    kind = v.local ? t("servidor local", "local server") : t("servidor, en la nube", "server, cloud");
+                } else {
+                    kind = v.localService ? "Windows" : (/natural|online/i.test(v.name) ? "Edge" : t("en línea", "online"));
+                }
+                var lang = v.multi ? t("multilingüe", "multilingual") : v.lang;
+                var o = el("option", { value: v.uri, text: v.name.replace(/^Microsoft /, "").replace(/ Online \(Natural\)/, " (Natural)") + " · " + lang + " · " + kind });
+                (v.multi || langPrefix(v.lang) === prefix ? groupSame : groupOther).appendChild(o);
             });
             if (groupSame.children.length) { sel.appendChild(groupSame); }
             if (groupOther.children.length) { sel.appendChild(groupOther); }
-            if (pick) { sel.value = pick.voiceURI; }
+            if (pick) { sel.value = pick.uri; }
         });
         var hint = document.getElementById("tts-voice-hint");
         if (hint) {
-            var has = state.voices.some(function (v) { return langPrefix(v.lang) === prefix; });
+            var has = state.voices.some(function (v) { return v.multi || langPrefix(v.lang) === prefix; });
             hint.textContent = has ? "" : t(
                 "No hay voces para el idioma de este libro en este navegador. En Edge salen las voces «Natural»; en Windows se añaden en Configuración › Hora e idioma › Voz.",
                 "No voice for this book's language in this browser.");
@@ -132,7 +152,7 @@
 
     function currentVoice() {
         var saved = load("voice." + langPrefix(bookLang()), "");
-        return state.voices.filter(function (v) { return v.voiceURI === saved; })[0] || state.voices[0] || null;
+        return state.voices.filter(function (v) { return v.uri === saved; })[0] || state.voices[0] || null;
     }
 
     function setVoice(uri) {
@@ -465,12 +485,174 @@
             u.volume = 0;
             synth.speak(u);
         } catch (e) { /* ignore */ }
+        // Same for the <audio> element used by server voices.
+        try {
+            var a = getAudio();
+            a.src = SILENT_WAV;
+            var p = a.play();
+            if (p && p.catch) { p.catch(function () { /* ignore */ }); }
+        } catch (e) { /* ignore */ }
+    }
+
+    function cancelSpeech() {
+        synth.cancel();
+        stopAudio();
+    }
+
+    // ------------------------------------------------- server voices (gateway)
+
+    var SILENT_WAV = "data:audio/wav;base64,UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    var audio = null;
+    var wordTimer = 0;
+    var speechCache = [];   // [{key, promise}], newest last
+
+    function getAudio() {
+        if (!audio) {
+            audio = new Audio();
+            audio.preload = "auto";
+        }
+        return audio;
+    }
+
+    function stopAudio() {
+        if (wordTimer) { clearTimeout(wordTimer); wordTimer = 0; }
+        if (audio) {
+            audio.onended = null;
+            audio.onerror = null;
+            try { audio.pause(); } catch (e) { /* ignore */ }
+        }
+    }
+
+    function gatewayUrl() {
+        return load("gateway", "").replace(/\/+$/, "");
+    }
+
+    function gatewayHeaders() {
+        var h = { "Content-Type": "application/json" };
+        var tok = load("gatewayToken", "");
+        if (tok) { h["X-Gateway-Token"] = tok; }
+        return h;
+    }
+
+    function gatewayFetch(path, body) {
+        return fetch(gatewayUrl() + path, {
+            method: body ? "POST" : "GET",
+            headers: gatewayHeaders(),
+            body: body ? JSON.stringify(body) : undefined
+        }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (d) {
+                if (!r.ok) { throw new Error(d.error || ("HTTP " + r.status)); }
+                return d;
+            });
+        });
+    }
+
+    function loadServerVoices() {
+        state.serverVoices = [];
+        state.serverError = "";
+        if (!gatewayUrl()) {
+            refreshVoices();
+            return Promise.resolve(0);
+        }
+        return gatewayFetch("/v1/voices").then(function (d) {
+            state.serverVoices = d.voices || [];
+            refreshVoices();
+            return state.serverVoices.length;
+        }, function (err) {
+            state.serverError = err.message || String(err);
+            refreshVoices();
+            throw err;
+        });
+    }
+
+    function fetchSpeech(voice, text) {
+        var key = voice.server.id + "\u0000" + text;
+        for (var i = 0; i < speechCache.length; i++) {
+            if (speechCache[i].key === key) { return speechCache[i].promise; }
+        }
+        var promise = gatewayFetch("/v1/speak", { voice: voice.server.id, text: text }).then(function (d) {
+            var bin = atob(d.audio || "");
+            var bytes = new Uint8Array(bin.length);
+            for (var j = 0; j < bin.length; j++) { bytes[j] = bin.charCodeAt(j); }
+            return { url: URL.createObjectURL(new Blob([bytes], { type: d.mime || "audio/wav" })), words: d.words || [] };
+        });
+        var entry = { key: key, promise: promise };
+        speechCache.push(entry);
+        promise.catch(function () {
+            var k = speechCache.indexOf(entry);
+            if (k !== -1) { speechCache.splice(k, 1); }
+        });
+        while (speechCache.length > 6) {
+            speechCache.shift().promise.then(function (sp) { URL.revokeObjectURL(sp.url); }, function () { /* ignore */ });
+        }
+        return promise;
+    }
+
+    function speakServer(sentence, gen, voice) {
+        fetchSpeech(voice, sentence.text).then(function (sp) {
+            if (gen !== state.gen || !state.playing) { return; }
+            var a = getAudio();
+            a.onended = function () {
+                if (gen !== state.gen || !state.playing) { return; }
+                state.idx++;
+                speakCurrent();
+            };
+            a.onerror = function () {
+                if (gen !== state.gen) { return; }
+                setStatus(t("No se pudo reproducir el audio del servidor de voces.", "Could not play the voice server's audio."));
+                pause();
+            };
+            a.src = sp.url;
+            a.playbackRate = currentRate();
+            a.preservesPitch = true;
+            a.webkitPreservesPitch = true;
+            var p = a.play();
+            if (p && p.catch) {
+                p.catch(function () {
+                    if (gen !== state.gen) { return; }
+                    setStatus(t("El navegador no dejó reproducir el audio: toca ▶.", "The browser blocked audio playback: tap ▶."));
+                    pause();
+                });
+            }
+            followWords(sentence, sp.words, gen);
+            var next = state.sentences[state.idx + 1];
+            if (next) { fetchSpeech(voice, next.text).catch(function () { /* retried when needed */ }); }
+        }, function (err) {
+            if (gen !== state.gen) { return; }
+            setStatus(t("Servidor de voces: ", "Voice server: ") + (err.message || err));
+            pause();
+        });
+    }
+
+    function followWords(sentence, words, gen) {
+        var last = -1;
+        function tick() {
+            if (gen !== state.gen || !audio) { wordTimer = 0; return; }
+            if (state.wordFollow && words.length) {
+                var ms = audio.currentTime * 1000;
+                var i = last;
+                while (i + 1 < words.length && words[i + 1][2] <= ms) { i++; }
+                if (i !== last && i >= 0) {
+                    last = i;
+                    var r = rangeForSpan(sentence, words[i][0], words[i][1]);
+                    if (r) {
+                        highlightWord(r);
+                        follow(r);
+                    }
+                }
+            }
+            wordTimer = setTimeout(tick, 40);
+        }
+        // A timer, not requestAnimationFrame: rAF stops when the page is hidden
+        // or covered, and the words must keep pace with the audio.
+        if (wordTimer) { clearTimeout(wordTimer); }
+        wordTimer = setTimeout(tick, 0);
     }
 
     function speakCurrent() {
         var gen = ++state.gen;
         var busy = synth.speaking || synth.pending;
-        synth.cancel();
+        cancelSpeech();
         if (state.idx >= state.sentences.length) {
             nextSection(gen);
             return;
@@ -480,9 +662,13 @@
         follow(sentence.range);
         updateUi();
 
-        var u = new SpeechSynthesisUtterance(sentence.text);
         var v = currentVoice();
-        if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = sentence.lang; }
+        if (v && v.server) {
+            speakServer(sentence, gen, v);
+            return;
+        }
+        var u = new SpeechSynthesisUtterance(sentence.text);
+        if (v) { u.voice = v.browser; u.lang = v.lang; } else { u.lang = sentence.lang; }
         u.rate = currentRate();
         u.onboundary = function (ev) {
             if (gen !== state.gen || ev.name !== "word" || !state.wordFollow) { return; }
@@ -611,14 +797,14 @@
     function pause() {
         state.playing = false;
         state.gen++;
-        synth.cancel();
+        cancelSpeech();
         updateUi();
     }
 
     function stop() {
         state.playing = false;
         state.gen++;
-        synth.cancel();
+        cancelSpeech();
         clearHighlights();
         state.sentences = [];
         state.contents = null;
@@ -669,7 +855,7 @@
             if (!node) { return; }
             state.playing = false;
             state.gen++;
-            synth.cancel();
+            cancelSpeech();
             startAt(contents, node, offset);
         }, true);
     }
@@ -741,7 +927,7 @@
         if (!v) { return; }
         state.playing = false;
         state.gen++;
-        synth.cancel();
+        cancelSpeech();
         clearHighlights();
         if (v === "@page") { startFromPage(); return; }
         if (v === "@pick") { setPickMode(true); return; }
@@ -843,6 +1029,7 @@
 
         fillBookmarks();
         refreshVoices();
+        if (gatewayUrl()) { loadServerVoices().catch(function () { /* shown in settings */ }); }
         if (typeof synth.addEventListener === "function") {
             synth.addEventListener("voiceschanged", refreshVoices);
         } else {
@@ -874,6 +1061,32 @@
     }
 
     /** Sección «Lectura en voz alta» dentro de Ajustes (⚙) del lector. */
+    function gatewayRow() {
+        var url = el("input", { type: "url", id: "tts-gw-url", placeholder: "https://tts.example.net", value: load("gateway", ""), size: "34" });
+        var tok = el("input", { type: "password", id: "tts-gw-token", placeholder: t("clave (opcional)", "token (optional)"), value: load("gatewayToken", ""), size: "14" });
+        var btn = el("button", { type: "button", id: "tts-gw-connect", text: t("Conectar", "Connect") });
+        var status = el("span", { id: "tts-gw-status" });
+        btn.addEventListener("click", function () {
+            store("gateway", url.value.trim());
+            store("gatewayToken", tok.value.trim());
+            if (!url.value.trim()) {
+                loadServerVoices();
+                status.textContent = t("Sin servidor de voces.", "No voice server.");
+                return;
+            }
+            status.textContent = t("Conectando…", "Connecting…");
+            loadServerVoices().then(function (n) {
+                status.textContent = t("Conectado: ", "Connected: ") + n + " " + t("voces", "voices");
+            }, function (err) {
+                status.textContent = t("Error: ", "Error: ") + (err.message || err);
+            });
+        });
+        return el("div", { "class": "tts-row", title: t("Servicio opcional con más motores de voz (Piper, ElevenLabs). Ver el README del proyecto.",
+            "Optional service with more voice engines (Piper, ElevenLabs). See the project's README.") }, [
+            el("span", { text: t("Servidor de voces", "Voice server") + ": " }), url, tok, btn, status
+        ]);
+    }
+
     function buildSettings() {
         var content = document.querySelector("#settings-modal .md-content");
         if (!content) { return; }
@@ -900,7 +1113,8 @@
             el("label", { "class": "tts-row" }, [wordInput(), el("span", { text: " " + t("Resaltar también la palabra que se lee", "Also highlight the current word") })]),
             el("label", { "class": "tts-row" }, [el("span", { text: t("Color de la frase", "Sentence colour") + ": " }), sentenceColor,
                 el("span", { text: "  " + t("Color de la palabra", "Word colour") + ": " }), wordColor, el("span", { text: " " }), reset]),
-            el("label", { "class": "tts-row" }, [auto, el("span", { text: " " + t("Abrir la barra de lectura al entrar en un libro", "Open the read-aloud bar when a book opens") })])
+            el("label", { "class": "tts-row" }, [auto, el("span", { text: " " + t("Abrir la barra de lectura al entrar en un libro", "Open the read-aloud bar when a book opens") })]),
+            gatewayRow()
         ]);
         var closer = content.querySelector(".closer");
         content.insertBefore(section, closer || null);
@@ -957,13 +1171,13 @@
         }
         if (!stillVisible) {
             state.gen++;
-            synth.cancel();
+            cancelSpeech();
             clearHighlights();
             startFromPage();
         }
     });
 
-    window.addEventListener("beforeunload", function () { synth.cancel(); });
+    window.addEventListener("beforeunload", function () { cancelSpeech(); });
 
     reader.on && reader.on("reader:bookmarked", fillBookmarks);
     reader.on && reader.on("reader:unbookmarked", fillBookmarks);
